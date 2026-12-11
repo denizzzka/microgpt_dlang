@@ -27,6 +27,10 @@ jobs:
         with:
           compiler: ldc-latest
 
+      - name: Register local pukan as 0.0.15
+        working-directory: microgpt_dlang
+        run: dub add-local ../pukan3D 0.0.15
+
       - name: Install Vulkan dependencies
         run: |
           sudo apt-get update
