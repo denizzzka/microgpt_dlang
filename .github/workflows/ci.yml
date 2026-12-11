@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: microgpt_dlang
+
+      - name: Checkout pukan
+        uses: actions/checkout@v4
+        with:
+          repository: denizzzka/pukan
+          ref: 70f605f8a6975182bb714588cf90f0e0395c8836
+          path: pukan3D
+
+      - name: Set up D
+        uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: ldc-latest
+
+      - name: Install Vulkan dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libvulkan-dev \
+            libwebp-dev \
+            libzstd-dev \
+            mesa-vulkan-drivers \
+            vulkan-validationlayers
+
+      - name: Use lavapipe
+        run: |
+          ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          test -n "$ICD"
+          echo "VK_ICD_FILENAMES=$ICD" >> "$GITHUB_ENV"
+          echo "VK_DRIVER_FILES=$ICD" >> "$GITHUB_ENV"
+
+      - name: Build all configurations (debug)
+        working-directory: microgpt_dlang
+        run: |
+          dub build -c cpu
+          dub build -c gpu
+          dub build -c gpu-ref
+
+      - name: Build all configurations (release)
+        working-directory: microgpt_dlang
+        run: |
+          dub build -c cpu -b release
+          dub build -c gpu -b release
+          dub build -c gpu-ref -b release
+
+      - name: Smoke test cpu configuration
+        working-directory: microgpt_dlang
+        run: |
+          set -euo pipefail
+          timeout 120 dub run -c cpu -b release 2>&1 | tee cpu.log
+          grep -q "loss" cpu.log
+
+      - name: Smoke test gpu configuration
+        working-directory: microgpt_dlang
+        run: |
+          set -euo pipefail
+          timeout 120 dub run -c gpu -b release -- --steps 1 2>&1 | tee gpu.log
+          grep -q "loss" gpu.log
+          if grep -E "VUID-|Validation Error" gpu.log; then
+            echo "Vulkan validation errors detected in gpu configuration"
+            exit 1
+          fi
+
+      - name: Smoke test gpu-ref configuration
+        working-directory: microgpt_dlang
+        run: |
+          set -euo pipefail
+          timeout 120 dub run -c gpu-ref -b release -- --steps 1 2>&1 | tee gpu-ref.log
+          grep -q "loss" gpu-ref.log
+          if grep -E "VUID-|Validation Error" gpu-ref.log; then
+            echo "Vulkan validation errors detected in gpu-ref configuration"
+            exit 1
+          fi
+
+      - name: Smoke test gpu-ref CPU fallback
+        working-directory: microgpt_dlang
+        run: |
+          set -euo pipefail
+          timeout 120 dub run -c gpu-ref -b release -- --cpu --steps 1 2>&1 | tee gpu-ref-cpu.log
+          grep -q "loss" gpu-ref-cpu.log

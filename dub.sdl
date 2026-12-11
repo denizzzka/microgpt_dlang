@@ -13,7 +13,7 @@ configuration "cpu" {
 configuration "gpu" {
     targetType "executable"
     mainSourceFile "source/app_gpu_all.d"
-    dependency "pukan" version="~>0.0.1"
+    dependency "pukan" version="0.0.15"
     stringImportPaths "compiled_shaders"
     dflags "-preview=in"
     libs "vulkan" platform="posix"
@@ -22,7 +22,7 @@ configuration "gpu" {
 configuration "gpu-ref" {
     targetType "executable"
     mainSourceFile "source/app_gpu.d"
-    dependency "pukan" version="~>0.0.1"
+    dependency "pukan" version="0.0.15"
     dependency "pukan:demo_compute" path="../pukan3D"
     stringImportPaths "compiled_shaders"
     dflags "-preview=in"
