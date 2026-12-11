@@ -7,13 +7,24 @@ license "MIT"
 configuration "cpu" {
     targetType "executable"
     mainSourceFile "source/app.d"
+    excludedSourceFiles "source/app_gpu.d" "source/app_gpu_all.d" "source/gpu_kernels.d"
 }
 
 configuration "gpu" {
     targetType "executable"
+    mainSourceFile "source/app_gpu_all.d"
+    dependency "pukan" version="~>0.0.1"
+    stringImportPaths "compiled_shaders"
+    dflags "-preview=in"
+    libs "vulkan" platform="posix"
+}
+
+configuration "gpu-ref" {
+    targetType "executable"
     mainSourceFile "source/app_gpu.d"
     dependency "pukan" version="~>0.0.1"
     dependency "pukan:demo_compute" path="../pukan3D"
+    stringImportPaths "compiled_shaders"
     dflags "-preview=in"
     libs "vulkan" platform="posix"
 }

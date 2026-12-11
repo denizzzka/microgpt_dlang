@@ -1,0 +1,239 @@
+#version 460
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(binding = 0) buffer ABuf { float A[]; };
+layout(binding = 1) buffer BBuf { float B[]; };
+layout(binding = 2) buffer CBuf { float C[]; };
+layout(binding = 3) buffer DBuf { float D[]; };
+
+layout(push_constant) uniform Params
+{
+    uint op;
+    uint n;
+    uint d1;
+    uint d2;
+    float f1;
+    float f2;
+    float f3;
+    float f4;
+    float f5;
+    float f6;
+    uint i1;
+    uint i2;
+    uint i3;
+    uint i4;
+} p;
+
+const uint OP_ZERO        = 0;
+const uint OP_COPY        = 1;
+const uint OP_ADD         = 2;
+const uint OP_RELU        = 3;
+const uint OP_RELU_BWD    = 4;
+const uint OP_EMBED_SUM   = 5;
+const uint OP_EXTRACT     = 6;
+const uint OP_SCATTER     = 7;
+const uint OP_RMS_FWD     = 8;
+const uint OP_RMS_BWD     = 9;
+const uint OP_SOFTMAX_CAUSAL = 10;
+const uint OP_SOFTMAX_CE  = 11;
+const uint OP_DLOGITS     = 12;
+const uint OP_SOFTMAX_BWD = 13;
+const uint OP_EMBED_WTE   = 14;
+const uint OP_EMBED_WPE   = 15;
+const uint OP_ADAM        = 16;
+const uint OP_TRANSPOSE   = 17;
+
+void main()
+{
+    const uint idx = gl_GlobalInvocationID.x;
+
+    switch(p.op)
+    {
+    case OP_ZERO:
+        if(idx < p.n) C[idx] = 0.0;
+        return;
+
+    case OP_COPY:
+        if(idx < p.n) C[idx] = A[idx];
+        return;
+
+    case OP_ADD:
+        if(idx < p.n) C[idx] = A[idx] + B[idx];
+        return;
+
+    case OP_RELU:
+        if(idx < p.n) C[idx] = max(0.0, A[idx]);
+        return;
+
+    case OP_RELU_BWD:
+        if(idx < p.n) C[idx] = A[idx] > 0.0 ? B[idx] : 0.0;
+        return;
+
+    case OP_EMBED_SUM:
+        if(idx < p.n)
+        {
+            const uint row = idx / p.d1;
+            const uint j = idx % p.d1;
+            C[idx] = A[uint(D[row]) * p.d1 + j] + B[idx];
+        }
+        return;
+
+    case OP_EXTRACT:
+        if(idx < p.n)
+        {
+            const uint row = idx / p.d2;
+            const uint j = idx % p.d2;
+            C[idx] = A[row * p.d1 + p.i1 + j];
+        }
+        return;
+
+    case OP_SCATTER:
+        if(idx < p.n)
+        {
+            const uint row = idx / p.d2;
+            const uint j = idx % p.d2;
+            C[row * p.d1 + p.i1 + j] += A[idx];
+        }
+        return;
+
+    case OP_RMS_FWD:
+        if(idx < p.n)
+        {
+            float ms = 0.0;
+            for(uint j = 0; j < p.d1; ++j)
+            {
+                const float v = A[idx * p.d1 + j];
+                ms += v * v;
+            }
+            ms *= 1.0 / float(p.d1);
+            const float s = inversesqrt(ms + p.f1);
+            for(uint j = 0; j < p.d1; ++j)
+                C[idx * p.d1 + j] = A[idx * p.d1 + j] * s;
+        }
+        return;
+
+    case OP_RMS_BWD:
+        if(idx < p.n)
+        {
+            float ms = 0.0;
+            float ts = 0.0;
+            for(uint j = 0; j < p.d1; ++j)
+            {
+                const float x = A[idx * p.d1 + j];
+                ms += x * x;
+                ts += B[idx * p.d1 + j] * x;
+            }
+            ms *= 1.0 / float(p.d1);
+            const float s = inversesqrt(ms + p.f1);
+            const float c = ts * pow(ms + p.f1, -1.5) / float(p.d1);
+            for(uint j = 0; j < p.d1; ++j)
+                C[idx * p.d1 + j] = B[idx * p.d1 + j] * s - c * A[idx * p.d1 + j];
+        }
+        return;
+
+    case OP_SOFTMAX_CAUSAL:
+        if(idx < p.n)
+        {
+            const uint cols = p.d1;
+            float m = -1e30;
+            for(uint t = 0; t <= idx; ++t)
+                m = max(m, A[idx * cols + t] / p.f1);
+
+            float total = 0.0;
+            for(uint t = 0; t < cols; ++t)
+            {
+                const float ex = t <= idx ? exp(A[idx * cols + t] / p.f1 - m) : 0.0;
+                C[idx * cols + t] = ex;
+                total += ex;
+            }
+            const float inv = 1.0 / total;
+            for(uint t = 0; t < cols; ++t)
+                C[idx * cols + t] *= inv;
+        }
+        return;
+
+    case OP_SOFTMAX_CE:
+        if(idx < p.n)
+        {
+            const uint cols = p.d1;
+            const uint target = uint(D[idx]);
+            float m = -1e30;
+            for(uint v = 0; v < cols; ++v)
+                m = max(m, A[idx * cols + v] / p.f2);
+
+            float total = 0.0;
+            for(uint v = 0; v < cols; ++v)
+            {
+                const float ex = exp(A[idx * cols + v] / p.f2 - m);
+                C[idx * cols + v] = ex;
+                total += ex;
+            }
+            const float inv = 1.0 / total;
+            for(uint v = 0; v < cols; ++v)
+                C[idx * cols + v] *= inv;
+            B[idx] = -log(max(C[idx * cols + target], 1e-30));
+        }
+        return;
+
+    case OP_DLOGITS:
+        if(idx < p.n)
+        {
+            const uint row = idx / p.d1;
+            const float onehot = (idx % p.d1) == uint(D[row]) ? 1.0 : 0.0;
+            C[idx] = (A[idx] - onehot) * p.f1;
+        }
+        return;
+
+    case OP_SOFTMAX_BWD:
+        if(idx < p.n)
+        {
+            const uint cols = p.d1;
+            float ssum = 0.0;
+            for(uint t = 0; t < cols; ++t)
+                ssum += A[idx * cols + t] * B[idx * cols + t];
+            for(uint t = 0; t < cols; ++t)
+                C[idx * cols + t] = A[idx * cols + t] * (B[idx * cols + t] - ssum) * p.f1;
+        }
+        return;
+
+    case OP_EMBED_WTE:
+        if(idx < p.n)
+        {
+            const uint t = idx / p.d1;
+            const uint j = idx % p.d1;
+            float acc = 0.0;
+            for(uint row = 0; row < p.d2; ++row)
+                if(uint(D[row]) == t)
+                    acc += A[row * p.d1 + j];
+            B[p.i1 + idx] += acc;
+        }
+        return;
+
+    case OP_EMBED_WPE:
+        if(idx < p.n)
+            B[p.i1 + idx] += A[idx];
+        return;
+
+    case OP_ADAM:
+        if(idx < p.n)
+        {
+            const float g = B[idx];
+            C[idx] = p.f1 * C[idx] + (1.0 - p.f1) * g;
+            D[idx] = p.f2 * D[idx] + (1.0 - p.f2) * g * g;
+            const float mhat = C[idx] / (1.0 - p.f3);
+            const float vhat = D[idx] / (1.0 - p.f4);
+            A[idx] -= p.f5 * mhat / (sqrt(vhat) + p.f6);
+        }
+        return;
+
+    case OP_TRANSPOSE:
+        if(idx < p.n)
+        {
+            const uint row = idx / p.d2;
+            const uint col = idx % p.d2;
+            C[p.i1 + col * p.d1 + row] = A[idx];
+        }
+        return;
+    }
+}

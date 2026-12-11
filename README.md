@@ -8,28 +8,36 @@ Everything else is just efficiency.
 
 Implemented in the D language.
 
-## GPU tensor version (`source/app_gpu.d`)
+## GPU tensor version (`source/app_gpu_all.d`)
 
 The same algorithm as in `source/app.d` (the CPU/Value autograd reference),
 but without an explicit computation graph:
 
 - all positions of the document are processed as a batch (L = n rows),
-- every matmul (forward and backward) runs through the Vulkan compute GEMM
-  from pukan (`pukan:demo_compute`'s `gemm` module, driven by a `PipelineFactory`),
+- every matmul (forward and backward) runs through the Vulkan compute GEMM,
 - elementwise tensor ops (embeddings sum, rmsnorm, ReLU, softmax with causal
-  masking, residual additions, Adam) replicate the CPU reference operation
-  order in float32.
+  masking, residual additions, Adam) run in a compute shader
+  (`shaders/microgpt_ew.comp`), so no intermediate tensor is downloaded to CPU,
+- a whole training step is recorded into one command buffer and needs only
+  one submit; only tokens go up and the scalar loss comes back.
+
+`source/app_gpu.d` is kept as the reference implementation: it downloads every
+GEMM result to CPU and has a `--cpu` matmul fallback. The default `gpu`
+configuration uses the all-resident version; `gpu-ref` builds the old one.
 
 ### Run
 
-| command                     | description                                      |
-| --------------------------- | ------------------------------------------------ |
-| `dub run -c gpu`            | Vulkan Gemm backend (requires a working Vulkan)  |
-| `dub run -c gpu -- --cpu`   | CPU fallback matmul, for numeric validation      |
-| `dub build -c cpu`          | original CPU/Value autograd reference (`app.d`)  |
+| command                        | description                                      |
+| ------------------------------ | ------------------------------------------------ |
+| `dub run -c gpu`               | all-resident Vulkan backend (fast)               |
+| `dub run -c gpu-ref`           | older per-GEMM Vulkan backend                    |
+| `dub run -c gpu-ref -- --cpu`  | CPU fallback matmul, for numeric validation      |
+| `dub build -c cpu`             | original CPU/Value autograd reference (`app.d`)  |
 
-The `gpu` configuration depends on the local pukan library
-(`/home/denizzz/Dev/pukan3D`), see `dub.sdl`.
+The GPU configurations depend on the local pukan library
+(`/home/denizzz/Dev/pukan3D`), see `dub.sdl`. The elementwise shader is
+committed as `compiled_shaders/microgpt_ew.spv` plus its `.sum` checksum, so no
+shader compiler is needed at build time.
 
 ### Backward pass corrections
 
