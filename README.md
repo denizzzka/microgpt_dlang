@@ -15,7 +15,7 @@ but without an explicit computation graph:
 
 - all positions of the document are processed as a batch (L = n rows),
 - every matmul (forward and backward) runs through the Vulkan compute GEMM
-  from pukan (`pukan.vulkan.computation.Gemm`),
+  from pukan (`pukan:demo_compute`'s `gemm` module, driven by a `PipelineFactory`),
 - elementwise tensor ops (embeddings sum, rmsnorm, ReLU, softmax with causal
   masking, residual additions, Adam) replicate the CPU reference operation
   order in float32.

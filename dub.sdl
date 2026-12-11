@@ -13,6 +13,7 @@ configuration "gpu" {
     targetType "executable"
     mainSourceFile "source/app_gpu.d"
     dependency "pukan" version="~>0.0.1"
+    dependency "pukan:demo_compute" path="../pukan3D"
     dflags "-preview=in"
     libs "vulkan" platform="posix"
 }

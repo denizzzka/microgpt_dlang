@@ -2,8 +2,11 @@
 GPU tensor version of microgpt. See README.md for details and run instructions.
 */
 
+import gemm;
 import pukan;
+import pukan.graphics.common.frame_bindings: frameSetBindings;
 import pukan.vulkan.bindings;
+import pukan.vulkan.requirements: Requirements;
 
 import std.algorithm;
 import std.array;
@@ -53,6 +56,7 @@ struct Engine
 {
     bool useGpu;
     LogicalDevice device;
+    PipelineFactory pipelines;
 
     float[] mm(const float[] A, const float[] B, uint M, uint N, uint K)
     {
@@ -64,6 +68,9 @@ struct Engine
             g.setA(A);
             g.setB(B);
             g.run();
+            //submit waits on its fence, so nothing is in flight and pukan's
+            //deferred release queue can be drained right away
+            device.flushRetired(0);
             C[] = g.downloadC();
         }
         else
@@ -89,7 +96,7 @@ struct Engine
         if(auto p = key in thePool)
             return *p;
 
-        auto g = new Gemm(device, M, N, K);
+        auto g = Gemm.create(device, pipelines, M, N, K);
         auto cZero = new float[M * N];
         cZero[] = 0; // D float[].init == NaN; the shader does beta*C so it must be 0
         g.setC(cZero);
@@ -704,20 +711,24 @@ int main(string[] args)
     Engine eng;
     eng.useGpu = useGpu;
 
+    alias appRequirements = Requirements!(Gemm);
+
     Instance vk;
     if(useGpu)
     {
         const(char*)[] extension_list;
-        vk = new Instance("microgpt-gpu", makeApiVersion(0, 1, 3, 0), extension_list);
+        vk = new Instance("microgpt-gpu", 1, extension_list);
 
-        auto physDevice = vk.findSuitablePhysicalDevice;
-        const(char*)[] dev_extension_list;
-        eng.device = physDevice.createLogicalDevice(dev_extension_list);
+        auto selected = vk.findSuitablePhysicalDevice!appRequirements;
+        eng.device = selected.createLogicalDevice();
+        eng.pipelines = new PipelineFactory(eng.device, frameSetBindings, null, false);
     }
 
     scope(exit)
     {
-        eng.cleanup(); // Gemms must go before their LogicalDevice
+        eng.cleanup(); // Gemms must go before their PipelineFactory and LogicalDevice
+        if(eng.pipelines)
+            destroy(eng.pipelines);
         if(eng.device)
             destroy(eng.device);
         if(vk)
