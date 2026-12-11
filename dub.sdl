@@ -23,7 +23,7 @@ configuration "gpu-ref" {
     targetType "executable"
     mainSourceFile "source/app_gpu.d"
     dependency "pukan" version="0.0.15"
-    dependency "pukan:demo_compute" path="../pukan3D"
+    dependency "pukan:demo_compute" version="0.0.15"
     stringImportPaths "compiled_shaders"
     dflags "-preview=in"
     libs "vulkan" platform="posix"

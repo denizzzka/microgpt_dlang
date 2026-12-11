@@ -15,21 +15,10 @@ jobs:
         with:
           path: microgpt_dlang
 
-      - name: Checkout pukan
-        uses: actions/checkout@v4
-        with:
-          repository: denizzzka/pukan
-          ref: 70f605f8a6975182bb714588cf90f0e0395c8836
-          path: pukan3D
-
       - name: Set up D
         uses: dlang-community/setup-dlang@v2
         with:
           compiler: ldc-latest
-
-      - name: Register local pukan as 0.0.15
-        working-directory: microgpt_dlang
-        run: dub add-local ../pukan3D 0.0.15
 
       - name: Install Vulkan dependencies
         run: |
